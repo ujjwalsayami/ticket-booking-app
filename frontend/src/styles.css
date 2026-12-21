@@ -1,0 +1,28 @@
+:root {
+  --bg: #f6f7f9; --fg: #1b1f24; --muted: #667085; --line: #e3e6eb; --card: #fff;
+  --vip: #7c3aed; --front_row: #d97706; --ga: #2563eb; --err: #b42318; --warn: #92400e;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--fg); background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { margin: 0 0 4px; } h2 { margin: 32px 0 12px; } h3 { margin: 0 0 4px; }
+.muted { color: var(--muted); }
+.tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 20px; }
+.card { background: var(--card); border: 1px solid var(--line); border-top-width: 4px; border-radius: 10px; padding: 16px; }
+.card.tier-VIP { border-top-color: var(--vip); } .card.tier-FRONT_ROW { border-top-color: var(--front_row); } .card.tier-GA { border-top-color: var(--ga); }
+.card.sold-out { opacity: .6; }
+.price { font-size: 1.8rem; font-weight: 700; margin: 4px 0; }
+.remaining { margin: 4px 0 10px; color: var(--muted); }
+.badge { background: #fee4e2; color: var(--err); padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: .85rem; }
+.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; } .bar > div { height: 100%; background: #12b76a; }
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.tabs button { border: 1px solid var(--line); background: var(--card); padding: 6px 14px; border-radius: 999px; cursor: pointer; font: inherit; }
+.tabs button.active { background: var(--fg); color: #fff; border-color: var(--fg); }
+.ticket-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.ticket { display: flex; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; padding: 8px 10px; font-size: .9rem; }
+.ticket.tier-VIP { border-left-color: var(--vip); } .ticket.tier-FRONT_ROW { border-left-color: var(--front_row); } .ticket.tier-GA { border-left-color: var(--ga); }
+.label { font-weight: 600; } .tprice { color: var(--muted); }
+button.secondary { margin-top: 12px; border: 1px solid var(--line); background: var(--card); padding: 8px 16px; border-radius: 8px; cursor: pointer; font: inherit; }
+button:focus-visible { outline: 2px solid var(--ga); outline-offset: 2px; }
+.error { color: var(--err); } .warn { color: var(--warn); }

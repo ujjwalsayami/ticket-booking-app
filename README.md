@@ -8,12 +8,22 @@ Core guarantee: **two users can never book the same ticket**, even under concurr
 
 ## Run steps
 
-_Filled in as stages land._ Current stage: backend booking API with tests (frontend comes next).
+Prerequisites: Docker Desktop (Compose v2) for the one-command path; Node 22+ only for local development.
 
 ```bash
-docker compose up --build   # Postgres + backend (schema + idempotent seed run on start)
-curl localhost:4000/healthz
+docker compose up --build    # Postgres + backend + frontend; schema and idempotent seed run on start
+# open http://localhost:3000   (backend API also on :4000, Postgres on :5432)
 ```
+
+Local development with hot reload (Postgres via Docker, apps on the host):
+
+```bash
+docker compose up -d postgres
+cd backend  && npm install && npm run dev     # http://localhost:4000 (migrates + seeds on start)
+cd frontend && npm install && npm run dev     # http://localhost:5173 (Vite proxies /api to :4000)
+```
+
+The frontend is a separate React + TypeScript (Vite) app in `frontend/`; in Docker, nginx serves it and proxies `/api` to the backend so the browser only talks to one origin (no CORS setup).
 
 ## Tests and race demo
 
@@ -101,3 +111,4 @@ Every decision, with the stage it was made in. Entries are never deleted; a chan
 | D20 | Stage 2 | Keyset pagination (`id > cursor`) for `/api/tickets`; all 4xx body-parse errors mapped to 422; ids serialized as strings; `/healthz` also pings the DB | `OFFSET` paging; 400 for bad JSON; numeric ids | Deep pages stay cheap and stable while tickets are being sold; one validation status for clients; no precision loss; a health check that ignores the DB would hide the most likely failure. |
 | D21 | Stage 3 | Contention is retried server-side up to 3 whole-booking attempts with jitter; `REQUEST_IN_PROGRESS` is never retried server-side; payment timeout/delay/outcome controllable by dev-only headers; 402 marked `retryable: true` (user may try again with a new key); timeouts configurable by env (lock 2s, statement 5s, payment 3s) | Fail fast on first contention; retry in-transaction | Most contention clears within milliseconds, so a short bounded retry hides it from users without holding locks across attempts. In-progress requests must be answered by the client reusing its key. |
 | D22 | Stage 4 | Integration tests run real concurrent requests against a real Postgres test database (truncate + small reseed per test); deterministic hooks (header-injected payment outcome/delay, test-held row locks) instead of sleeps/randomness; short `LOCK_TIMEOUT_MS`/`PAYMENT_TIMEOUT_MS` via test env; standalone race-demo script | Mocked DB; random failure injection | Mocks cannot prove locking behavior. Determinism keeps the suite non-flaky (3 consecutive clean runs). Demo gives reviewers a one-command proof. |
+| D23 | Stage 5 | Frontend is a separate Vite + React + TS app; same-origin `/api` (Vite proxy in dev, nginx in Docker); availability by 5s polling that pauses when the tab is hidden; ticket list restarts from page 1 when counts change; one `ApiError` shape (status 0 = network/outcome unknown); no UI or state libraries | CORS + absolute API URL; WebSockets/SSE; component library, React Query | No CORS surface to misconfigure; polling is enough for a display-only number and trivially cacheable; the `status 0` distinction is what the booking flow's idempotency-key rule needs; minimal dependencies keep the code easy to review. |
