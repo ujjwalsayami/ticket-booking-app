@@ -9,7 +9,8 @@
  * "Reset" = delete all orders, mark every ticket available, AND re-run the idempotent seed so tickets
  * that were deleted by hand (e.g. to stage a last-ticket race) come back. Tier sizes follow SEED_* env.
  *
- * Env: API_URL (default http://localhost:4000), DATABASE_URL, BUYERS (default 80), QTY (default 2).
+ * Env: API_URL (default http://localhost:4000), DATABASE_URL, BUYERS (default 80), QTY (default 2),
+ * TIER (VIP | FRONT_ROW | GA, default VIP).
  * The demo wipes bookings with --reset: use it on the dev database only.
  */
 import { Pool } from 'pg';
@@ -19,7 +20,11 @@ const API = process.env.API_URL ?? 'http://localhost:4000';
 const DB = process.env.DATABASE_URL ?? 'postgres://ticketing:ticketing@localhost:5432/ticketing';
 const BUYERS = Number(process.env.BUYERS ?? 80);
 const QTY = Number(process.env.QTY ?? 2);
-const TIER = 'VIP';
+const TIER = process.env.TIER ?? 'VIP';
+if (!['VIP', 'FRONT_ROW', 'GA'].includes(TIER)) {
+  console.error(`TIER must be VIP, FRONT_ROW or GA (got "${TIER}")`);
+  process.exit(1);
+}
 
 async function main() {
   const pool = new Pool({ connectionString: DB, max: 2 });

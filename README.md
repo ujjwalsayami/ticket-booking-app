@@ -175,7 +175,7 @@ The frontend suite covers the key rule (table test), the real `useBooking` hook 
 
 Both suites were mutation-checked: removing `FOR UPDATE SKIP LOCKED` fails the race tests; mapping the key wait to `CONTENTION` fails the in-progress test; removing the write-ahead persistence or letting the caller's cart override a pending attempt fails the frontend tests.
 
-The race demo prints the response histogram, latency and database invariants. Example (80 simultaneous buyers x 2 VIP, 50 available, local Docker): 25 orders succeed, 55 get `INSUFFICIENT_AVAILABILITY`, zero duplicate tickets, zero 5xx, p95 about 140 ms. This is a correctness demo with an instant simulated payment, not a load test.
+The race demo prints the response histogram, latency and database invariants. `BUYERS`, `QTY` and `TIER` (`VIP`, `FRONT_ROW`, `GA`) are configurable, e.g. `TIER=FRONT_ROW BUYERS=250 npm run race-demo -- --reset`. Example (80 simultaneous buyers x 2 VIP, 50 available, local Docker): 25 orders succeed, 55 get `INSUFFICIENT_AVAILABILITY`, zero duplicate tickets, zero 5xx, p95 about 140 ms. This is a correctness demo with an instant simulated payment, not a load test.
 
 ## Design discussion (not implemented, as the assignment asks)
 
