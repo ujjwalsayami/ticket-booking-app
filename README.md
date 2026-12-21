@@ -8,7 +8,7 @@ Core guarantee: **two users can never book the same ticket**, even under concurr
 
 ## Run steps
 
-_Filled in as stages land._ Current stage: backend catalog API.
+_Filled in as stages land._ Current stage: backend booking API.
 
 ```bash
 docker compose up --build   # Postgres + backend (schema + idempotent seed run on start)
@@ -27,8 +27,30 @@ Ids are returned as strings (Postgres `BIGINT`), so they never lose precision in
 | `GET /api/tiers` | Per-tier name, price (cents, USD), `available` and `total`. Display-only: counts include tickets locked by in-flight buyers, and `count(*)` would become a counter table/cache at scale. |
 | `GET /api/tickets?tier=&limit=&cursor=` | Available tickets, keyset-paginated (`nextCursor` is `null` on the last page). `limit` 1-200, default 50. |
 | `GET /api/bookings` | The current user's confirmed orders |
+| `POST /api/bookings` | Book tickets. Body `{"items":[{"tier":"VIP","quantity":2}]}`. Requires `X-User-Id` and `Idempotency-Key` (8-128 chars `[A-Za-z0-9_-]`). Max 10 tickets per order, each tier at most once. |
 
-Status codes: 200/201 success, **422** validation, **404** unknown route, 500 unexpected. Booking-specific codes (409/402) arrive with the booking endpoint.
+Booking responses: **201** created, **200** idempotent replay (`replayed: true`; clients treat it as success), **422** validation / `IDEMPOTENCY_KEY_REUSED`, **402** `PAYMENT_FAILED`, **409** with one of `INSUFFICIENT_AVAILABILITY` (not retryable), `CONTENTION` (retry with a **new** key) or `REQUEST_IN_PROGRESS` (retry with the **same** key, honor `Retry-After`).
+
+Payment is simulated. Outside production (`NODE_ENV != production`, set explicitly in `docker-compose.yml`) the headers `X-Simulate-Payment: success|fail|timeout` and `X-Simulate-Payment-Delay-Ms` force an outcome; otherwise `PAYMENT_FAILURE_RATE` (default 0) applies. Production must set `NODE_ENV=production`, which ignores those headers.
+
+## How double-booking is prevented
+
+One database transaction per booking (`backend/src/services/bookingService.ts`, read the comments there):
+
+1. **Claim the idempotency key** by inserting the order row first (`ON CONFLICT (user_id, idempotency_key) DO NOTHING`). The unique index picks exactly one winner among concurrent retries; a duplicate waits for the winner, then replays its order (or proceeds fresh if the winner rolled back).
+2. **Lock the tickets** with `SELECT ... WHERE status='available' ORDER BY id LIMIT n FOR UPDATE SKIP LOCKED`. A row lock is exclusive, so two buyers can never receive the same ticket, and nobody blocks or deadlocks: locked rows are skipped.
+3. **Shortfall:** if fewer rows came back than requested, a plain count tells genuine sell-out (`INSUFFICIENT_AVAILABILITY`) from rows merely locked by in-flight buyers who may still fail payment (`CONTENTION`). The whole booking is retried a couple of times in a fresh transaction before the client sees `CONTENTION`.
+4. **Pay** (simulated). Failure or timeout rolls back, releasing locks and erasing the order row.
+5. **Commit the sale:** mark tickets `booked`, insert `order_items`, set the order total.
+
+Backstops if application logic were ever wrong: `order_items.ticket_id UNIQUE`, `CHECK ((status='booked') = (order_id IS NOT NULL))`, and `UNIQUE(user_id, idempotency_key)`.
+Isolation is READ COMMITTED on purpose: the idempotency replay must see a concurrent commit; ticket safety comes from row locks, not isolation level. `lock_timeout`/`statement_timeout`/payment timeout bound every wait.
+
+Known limitations / consequences:
+- Payment runs while row locks and a pooled connection are held (bounded by timeouts). Production evolution: a short transaction marks tickets `held` with `held_until`, payment runs outside any transaction, then confirm or release, with an expiry sweep.
+- `ORDER BY id` makes buyers contend for the lowest free ids; correct but slightly wasteful. Fine at this scale; sharding by section or random offsets would spread it.
+
+Status codes: 200/201 success, **422** validation, **404** unknown route, 500 unexpected (booking-specific codes above).
 
 ## Scope
 
@@ -61,3 +83,4 @@ Every decision, with the stage it was made in. Entries are never deleted; a chan
 | D18 | Planning | Simulated payment timeout = failure (402 + rollback); `CHECK ((status='booked') = (order_id IS NOT NULL))`; missing `X-User-Id` → 422 | — | Real providers need status lookup/webhook reconciliation after a timeout. |
 | D19 | Stage 1 | Repo-local git identity for the personal GitHub account; schema applied under a Postgres advisory lock at start | Global git config; no lock | Keeps work identity separate; avoids `CREATE TABLE` races between replicas. |
 | D20 | Stage 2 | Keyset pagination (`id > cursor`) for `/api/tickets`; all 4xx body-parse errors mapped to 422; ids serialized as strings; `/healthz` also pings the DB | `OFFSET` paging; 400 for bad JSON; numeric ids | Deep pages stay cheap and stable while tickets are being sold; one validation status for clients; no precision loss; a health check that ignores the DB would hide the most likely failure. |
+| D21 | Stage 3 | Contention is retried server-side up to 3 whole-booking attempts with jitter; `REQUEST_IN_PROGRESS` is never retried server-side; payment timeout/delay/outcome controllable by dev-only headers; 402 marked `retryable: true` (user may try again with a new key); timeouts configurable by env (lock 2s, statement 5s, payment 3s) | Fail fast on first contention; retry in-transaction | Most contention clears within milliseconds, so a short bounded retry hides it from users without holding locks across attempts. In-progress requests must be answered by the client reusing its key. |

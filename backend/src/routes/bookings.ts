@@ -1,6 +1,30 @@
 import { Router } from 'express';
 import type { Pool } from 'pg';
+import { z } from 'zod';
+import { config } from '../config';
+import { TIER_ORDER } from '../domain/tiers';
+import { validationError } from '../errors';
 import { requireUser } from '../middleware/user';
+import { simulationFromHeaders } from '../services/paymentSimulator';
+import { bookTickets } from '../services/bookingService';
+
+const bookingBody = z
+  .object({
+    items: z
+      .array(z.object({ tier: z.enum(TIER_ORDER), quantity: z.number().int().min(1).max(config.maxTicketsPerOrder) }))
+      .min(1),
+  })
+  .superRefine((body, ctx) => {
+    // Duplicate tiers are rejected (not merged): one request must not be able to smuggle in more
+    // than the per-order cap, and the intent of {VIP:2, VIP:3} is ambiguous.
+    const tiers = body.items.map((i) => i.tier);
+    if (new Set(tiers).size !== tiers.length) ctx.addIssue({ code: 'custom', message: 'each tier may appear only once' });
+    if (body.items.reduce((n, i) => n + i.quantity, 0) > config.maxTicketsPerOrder) {
+      ctx.addIssue({ code: 'custom', message: `at most ${config.maxTicketsPerOrder} tickets per order` });
+    }
+  });
+
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,128}$/;
 
 export function bookingsRouter(pool: Pool): Router {
   const r = Router();
@@ -26,6 +50,23 @@ export function bookingsRouter(pool: Pool): Router {
     } catch (e) { next(e); }
   });
 
-  // POST / (create booking) is added in the next stage.
+  // Create a booking. Requires Idempotency-Key so client retries can never double-book/charge.
+  // 201 = created, 200 = idempotent replay of an earlier identical request (both are success).
+  r.post('/', async (req, res, next) => {
+    try {
+      const key = req.header('Idempotency-Key');
+      if (!key || !IDEMPOTENCY_KEY.test(key)) {
+        throw validationError('Idempotency-Key header is required (8-128 chars: letters, digits, _ -)');
+      }
+      const body = bookingBody.parse(req.body);
+      const { order, replayed } = await bookTickets(pool, {
+        userId: res.locals.userId,
+        idempotencyKey: key,
+        items: body.items,
+        simulation: simulationFromHeaders((h) => req.header(h)),
+      });
+      res.status(replayed ? 200 : 201).json({ order, replayed });
+    } catch (e) { next(e); }
+  });
   return r;
 }
