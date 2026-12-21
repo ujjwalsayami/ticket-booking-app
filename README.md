@@ -4,6 +4,21 @@ A concert ticket booking app: **React + TypeScript** frontend, **Node.js + TypeS
 
 The core guarantee: **two users can never book the same ticket**, even under concurrent requests, client retries, payment failures and server crashes. Everything else (UI, API shape, tests, docs) is built around making that guarantee easy to verify.
 
+## TL;DR (review in 5 minutes)
+
+1. `docker compose up --build`, then open http://localhost:3000 (schema and seed run automatically).
+2. `cd backend && npm run race-demo -- --reset` fires 80 simultaneous buyers at 50 VIP tickets and asserts that no ticket is sold twice.
+3. Read `backend/src/services/bookingService.ts`: the whole concurrency design is in one transaction, with a comment on every step.
+
+The idea in one paragraph: each booking is one Postgres transaction. It first claims the client's `Idempotency-Key` by inserting the order row (unique index), then locks the requested tickets with `SELECT ... FOR UPDATE SKIP LOCKED`, simulates payment, and commits. Row locks make double-booking impossible, `SKIP LOCKED` means buyers never block or deadlock, and the idempotency key makes client retries safe. UNIQUE/CHECK constraints are the backstop if the application logic were ever wrong.
+
+## Assumptions
+
+- **One event with three fixed tiers** (VIP $100, Front Row $50, GA $10), USD only, prices stored as integer cents.
+- **Tickets are numbered but the server assigns them.** A buyer chooses a tier and a quantity, not specific seats; the server takes the lowest-id available tickets. There is no seat map. "View available tickets" is met by the per-tier counts plus a paginated list of the available numbered tickets.
+- **Users are mocked** with an `X-User-Id` header (no auth). Payment is simulated, with no refunds or payment retries.
+- **A failed or unconfirmed booking never leaves partial state.** Orders are all-or-nothing across tiers.
+
 | Assignment requirement | Where it is met |
 |---|---|
 | Tiers VIP $100 / Front Row $50 / GA $10 | Seeded in `backend/src/db/seed.ts` (stored as USD cents) |
@@ -25,6 +40,8 @@ docker compose up --build    # Postgres + backend + frontend; schema and idempot
 ```
 
 First run seeds 50 VIP, 200 Front Row and 750 GA tickets and creates a separate `ticketing_test` database for the tests. `docker compose down -v` wipes everything.
+
+> **Notes.** (1) Postgres is published on host port 5432; if you already run a local Postgres, stop it or change the host port mapping in `docker-compose.yml`. (2) The `ticketing_test` database is created by `docker/initdb` only when the Postgres volume is first initialised. If you started Postgres before that script existed and the tests report a missing database, run `docker compose down -v && docker compose up -d postgres` (this wipes dev data) or create it manually: `docker compose exec postgres createdb -U ticketing ticketing_test`.
 
 Local development with hot reload (Postgres in Docker, apps on the host):
 
@@ -151,7 +168,7 @@ Backstops if application logic were ever wrong: `order_items.ticket_id UNIQUE`, 
 |---|---|
 | Two buyers, one ticket left | One 201, one 409; exactly one order row |
 | Tickets locked by an in-flight buyer | `CONTENTION` after short server-side retries; no stale "sold out" |
-| Payment declined or provider timeout | 402; transaction rolled back; inventory untouched; same key can be retried |
+| Payment declined or provider timeout | 402; transaction rolled back; inventory untouched; nothing was booked, so the next try is a fresh attempt (the server would accept the same key again, but the client mints a new one) |
 | Response lost, client retries | Same key returns the original order (200); no second purchase |
 | Two identical requests at once | One order; the other replays it or gets `REQUEST_IN_PROGRESS` |
 | Same key, different body | 422 `IDEMPOTENCY_KEY_REUSED` |
@@ -175,7 +192,7 @@ cd backend && npm run reset-db              # delete all dev orders, mark every 
 The backend suite fires real concurrent HTTP requests and checks database invariants afterwards. It covers: exactly M of N buyers win the last M tickets; all-or-nothing multi-tier orders; same-key concurrent retries (one order); a same-key request during a slow payment returns `REQUEST_IN_PROGRESS`; deterministic `CONTENTION` (the test holds row locks itself) vs `INSUFFICIENT_AVAILABILITY`; payment decline and timeout leave inventory unchanged and the key retryable; per-user key scoping; key reuse with a different body; validation (422s, caps, missing headers); keyset pagination; concurrent idempotent seeding.
 The frontend suite covers the key rule (table test), the real `useBooking` hook against a mocked API (write-ahead persistence, reload recovery, cart changes while unconfirmed, user switching, discard, polling, double-click), and cart logic.
 
-Both suites were mutation-checked: removing `FOR UPDATE SKIP LOCKED` fails the race tests; mapping the key wait to `CONTENTION` fails the in-progress test; removing the write-ahead persistence or letting the caller's cart override a pending attempt fails the frontend tests.
+Both suites were checked by hand-applied mutations (not automated; reproduce by making the change and running the suite): removing `FOR UPDATE SKIP LOCKED` fails the race tests; mapping the key wait to `CONTENTION` fails the in-progress test; removing the write-ahead persistence or letting the caller's cart override a pending attempt fails the frontend tests.
 
 The race demo prints the response histogram, latency and database invariants.
 
@@ -269,12 +286,12 @@ Every decision, with the stage it was made in. Entries are never deleted; a chan
 | D16 | Planning | `orders.status` dropped; `total_cents` nullable until booking completes; `UNIQUE(tier,label)`; `NODE_ENV` explicit in compose | — | Single-valued column is dead weight; unique key makes seeding idempotent. |
 | D17 | Planning | `/api/tiers` counts include rows locked by in-flight buyers | Exact lock-aware count | Display-only approximation; cheap. |
 | D18 | Planning | Simulated payment timeout = failure (402 + rollback); `CHECK ((status='booked') = (order_id IS NOT NULL))`; missing `X-User-Id` → 422 | — | Real providers need status lookup/webhook reconciliation after a timeout. |
-| D19 | Stage 1 | Repo-local git identity for the personal GitHub account; schema applied under a Postgres advisory lock at start | Global git config; no lock | Keeps work identity separate; avoids `CREATE TABLE` races between replicas. |
+| D19 | Stage 1 | Schema applied under a Postgres advisory lock at start | No lock | Avoids `CREATE TABLE` races when several backend instances start at once. |
 | D20 | Stage 2 | Keyset pagination (`id > cursor`) for `/api/tickets`; all 4xx body-parse errors mapped to 422; ids serialized as strings; `/healthz` also pings the DB | `OFFSET` paging; 400 for bad JSON; numeric ids | Deep pages stay cheap and stable while tickets are being sold; one validation status for clients; no precision loss; a health check that ignores the DB would hide the most likely failure. |
 | D21 | Stage 3 | Contention is retried server-side up to 3 whole-booking attempts with jitter; `REQUEST_IN_PROGRESS` is never retried server-side; payment timeout/delay/outcome controllable by dev-only headers; 402 marked `retryable: true` (user may try again with a new key); timeouts configurable by env (lock 2s, statement 5s, payment 3s) | Fail fast on first contention; retry in-transaction | Most contention clears within milliseconds, so a short bounded retry hides it from users without holding locks across attempts. In-progress requests must be answered by the client reusing its key. |
 | D22 | Stage 4 | Integration tests run real concurrent requests against a real Postgres test database (truncate + small reseed per test); deterministic hooks (header-injected payment outcome/delay, test-held row locks) instead of sleeps/randomness; short `LOCK_TIMEOUT_MS`/`PAYMENT_TIMEOUT_MS` via test env; standalone race-demo script | Mocked DB; random failure injection | Mocks cannot prove locking behavior. Determinism keeps the suite non-flaky (3 consecutive clean runs). Demo gives reviewers a one-command proof. |
 | D23 | Stage 5 | Frontend is a separate Vite + React + TS app; same-origin `/api` (Vite proxy in dev, nginx in Docker); availability by 5s polling that pauses when the tab is hidden; ticket list restarts from page 1 when counts change; one `ApiError` shape (status 0 = network/outcome unknown); no UI or state libraries | CORS + absolute API URL; WebSockets/SSE; component library, React Query | No CORS surface to misconfigure; polling is enough for a display-only number and trivially cacheable; the `status 0` distinction is what the booking flow's idempotency-key rule needs; minimal dependencies keep the code easy to review. |
-| D24 | Stage 6 | One pure, table-tested rule decides key reuse (reuse when the outcome is unknown or in flight, including **any 5xx/proxy error**; new key after definitive results). *Superseded in part by D25: the "new key when the cart/user changed" clause was unsafe.*; 10s client timeout makes a hung request an *unknown* outcome; `REQUEST_IN_PROGRESS` auto-polled with the same key; Book disabled while in flight plus a synchronous in-flight guard; cart clamped when availability drops; client cap (10) mirrors the server's, which stays the authority | Always new key; treat 5xx as failure; rely on `disabled` alone for double-clicks | A 502/504 from a proxy can hide a committed booking, so a new key there could double-purchase. A disabled button is applied after React re-renders, so a fast double-click could still fire twice. |
+| D24 | Stage 6 | One pure, table-tested rule decides key reuse (reuse when the outcome is unknown or in flight, including **any 5xx/proxy error**; new key after definitive results); 10s client timeout makes a hung request an *unknown* outcome; `REQUEST_IN_PROGRESS` auto-polled with the same key; Book disabled while in flight plus a synchronous in-flight guard; cart clamped when availability drops; client cap (10) mirrors the server's, which stays the authority | Always new key; treat 5xx as failure; rely on `disabled` alone for double-clicks | A 502/504 from a proxy can hide a committed booking, so a new key there could double-purchase. A disabled button is applied after React re-renders, so a fast double-click could still fire twice. *Superseded in part by D25: an earlier "new key when the cart/user changed" clause was unsafe.* |
 | D25 | Stage 6 (fix) | An unresolved booking attempt is persisted write-ahead (`localStorage`, per user) and **locks the UI to retrying exactly that attempt** (same key, same items) until a definitive answer arrives; the only other exit is an explicit, warned **Discard**. Replaces D24's "new key if the cart/user changed". | Mint a new key when the cart changed or after reload; keep the key in memory only | Review found two paths where a fresh key could buy tickets twice: editing the cart after an unknown outcome, and reloading the page (in-memory key lost). Both are unacceptable for a payment flow, so the client can no longer reach a state where a new key is possible while an old attempt may have committed. Cost: a user with an unconfirmed booking must resolve it first. |
 | D26 | Stage 7 | Scaling, availability, latency and global-user design are **documented, not built**; the assignment PDF and any CI workflow are not committed | Build a partial HA/CDN/cache layer | The assignment asks for discussion only; half-built infrastructure would add review surface without proving anything. |
 
