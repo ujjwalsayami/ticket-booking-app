@@ -175,7 +175,19 @@ The frontend suite covers the key rule (table test), the real `useBooking` hook 
 
 Both suites were mutation-checked: removing `FOR UPDATE SKIP LOCKED` fails the race tests; mapping the key wait to `CONTENTION` fails the in-progress test; removing the write-ahead persistence or letting the caller's cart override a pending attempt fails the frontend tests.
 
-The race demo prints the response histogram, latency and database invariants. `BUYERS`, `QTY` and `TIER` (`VIP`, `FRONT_ROW`, `GA`) are configurable, e.g. `TIER=FRONT_ROW BUYERS=250 npm run race-demo -- --reset`. Example (80 simultaneous buyers x 2 VIP, 50 available, local Docker): 25 orders succeed, 55 get `INSUFFICIENT_AVAILABILITY`, zero duplicate tickets, zero 5xx, p95 about 140 ms. This is a correctness demo with an instant simulated payment, not a load test.
+The race demo prints the response histogram, latency and database invariants.
+
+Settings (environment variables, run from `backend/`): `BUYERS` (default 80), `QTY` tickets per order (default 2, max 10), `TIER` (`VIP` default, `FRONT_ROW` or `GA`). Each buyer sends one booking request for `QTY` tickets, all at once. Ready-to-run scenarios (catalog sizes: VIP 50, Front Row 200, GA 750):
+
+| Scenario | Command | Best-case result |
+|---|---|---|
+| Default: VIP sells out | `npm run race-demo -- --reset` | 25 orders (50 tickets), 55 refused |
+| One ticket per order | `QTY=1 npm run race-demo -- --reset` | 50 orders (50 tickets), 30 refused |
+| Front Row, contested | `TIER=FRONT_ROW BUYERS=250 npm run race-demo -- --reset` | 100 orders (200 tickets), 150 refused |
+| GA, contested | `TIER=GA BUYERS=400 npm run race-demo -- --reset` | 375 orders (750 tickets), 25 refused |
+| GA, everyone fits | `TIER=GA BUYERS=250 npm run race-demo -- --reset` | 250 orders (500 tickets), none refused |
+
+"Refused" means a 409. Near sell-out some buyers can get `CONTENTION` instead of `INSUFFICIENT_AVAILABILITY` (the last tickets are momentarily locked by other buyers' in-flight bookings); that is expected, and on rare runs one fewer order than the best case may succeed. What must always hold, and what the demo asserts, is that no ticket is sold twice, sold tickets equal order items, and nothing is oversold. Run `npm run reset-db` afterwards to restore the catalog. Example (80 simultaneous buyers x 2 VIP, 50 available, local Docker): 25 orders succeed, 55 get `INSUFFICIENT_AVAILABILITY`, zero duplicate tickets, zero 5xx, p95 about 140 ms. This is a correctness demo with an instant simulated payment, not a load test.
 
 ## Design discussion (not implemented, as the assignment asks)
 
