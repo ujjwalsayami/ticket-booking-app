@@ -8,12 +8,27 @@ Core guarantee: **two users can never book the same ticket**, even under concurr
 
 ## Run steps
 
-_Filled in as stages land._ Current stage: backend booking API.
+_Filled in as stages land._ Current stage: backend booking API with tests (frontend comes next).
 
 ```bash
 docker compose up --build   # Postgres + backend (schema + idempotent seed run on start)
 curl localhost:4000/healthz
 ```
+
+## Tests and race demo
+
+Needs Postgres running (`docker compose up -d postgres`; compose also creates the separate `ticketing_test` database).
+
+```bash
+cd backend && npm install
+npm test                      # 29 integration tests against ticketing_test (never touches dev data)
+npm run race-demo -- --reset  # needs the full stack up (docker compose up -d --build); wipes dev bookings
+```
+
+The suite fires real concurrent HTTP requests and checks database invariants afterwards. It covers: exactly M of N buyers win the last M tickets; all-or-nothing multi-tier orders; same-key concurrent retries (one order); a same-key request during a slow payment returns `REQUEST_IN_PROGRESS`; deterministic `CONTENTION` (the test holds row locks itself) vs `INSUFFICIENT_AVAILABILITY`; payment decline and timeout leave inventory unchanged and the same key retryable; per-user key scoping; key reuse with a different body; validation (422s, caps, missing headers); keyset pagination; concurrent idempotent seeding.
+I mutation-checked it: removing `FOR UPDATE SKIP LOCKED` fails the race tests, and mapping the key wait to `CONTENTION` fails the in-progress test.
+
+The race demo prints the response histogram, latency and database invariants. Example (80 buyers x 2 VIP, 50 available): 25 orders succeed, 55 get `INSUFFICIENT_AVAILABILITY`, zero duplicates, zero 5xx.
 
 ## API (so far)
 
@@ -84,3 +99,4 @@ Every decision, with the stage it was made in. Entries are never deleted; a chan
 | D19 | Stage 1 | Repo-local git identity for the personal GitHub account; schema applied under a Postgres advisory lock at start | Global git config; no lock | Keeps work identity separate; avoids `CREATE TABLE` races between replicas. |
 | D20 | Stage 2 | Keyset pagination (`id > cursor`) for `/api/tickets`; all 4xx body-parse errors mapped to 422; ids serialized as strings; `/healthz` also pings the DB | `OFFSET` paging; 400 for bad JSON; numeric ids | Deep pages stay cheap and stable while tickets are being sold; one validation status for clients; no precision loss; a health check that ignores the DB would hide the most likely failure. |
 | D21 | Stage 3 | Contention is retried server-side up to 3 whole-booking attempts with jitter; `REQUEST_IN_PROGRESS` is never retried server-side; payment timeout/delay/outcome controllable by dev-only headers; 402 marked `retryable: true` (user may try again with a new key); timeouts configurable by env (lock 2s, statement 5s, payment 3s) | Fail fast on first contention; retry in-transaction | Most contention clears within milliseconds, so a short bounded retry hides it from users without holding locks across attempts. In-progress requests must be answered by the client reusing its key. |
+| D22 | Stage 4 | Integration tests run real concurrent requests against a real Postgres test database (truncate + small reseed per test); deterministic hooks (header-injected payment outcome/delay, test-held row locks) instead of sleeps/randomness; short `LOCK_TIMEOUT_MS`/`PAYMENT_TIMEOUT_MS` via test env; standalone race-demo script | Mocked DB; random failure injection | Mocks cannot prove locking behavior. Determinism keeps the suite non-flaky (3 consecutive clean runs). Demo gives reviewers a one-command proof. |
