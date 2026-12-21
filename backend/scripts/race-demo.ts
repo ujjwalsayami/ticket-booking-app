@@ -4,6 +4,7 @@
  *
  *   docker compose up -d            # backend on :4000, Postgres on :5432
  *   npm run race-demo -- --reset    # --reset restores all tickets and deletes all orders first
+ *   npm run reset-db                # --reset-only: restore the catalog and exit, no demo
  *
  * Env: API_URL (default http://localhost:4000), DATABASE_URL, BUYERS (default 80), QTY (default 2).
  * The demo wipes bookings with --reset: use it on the dev database only.
@@ -18,12 +19,17 @@ const TIER = 'VIP';
 
 async function main() {
   const pool = new Pool({ connectionString: DB, max: 2 });
-  if (process.argv.includes('--reset')) {
+  const resetOnly = process.argv.includes('--reset-only');
+  if (resetOnly || process.argv.includes('--reset')) {
     // Not TRUNCATE ... CASCADE: the tickets->orders foreign key would make that wipe tickets too.
     await pool.query(`UPDATE tickets SET status = 'available', order_id = NULL`);
     await pool.query('DELETE FROM order_items');
     await pool.query('DELETE FROM orders');
     console.log('reset: all tickets available, no orders\n');
+    if (resetOnly) {
+      await pool.end();
+      return;
+    }
   }
 
   const available = Number(

@@ -10,7 +10,8 @@
     "seed": "tsx src/db/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --configLoader runner",
-    "race-demo": "tsx scripts/race-demo.ts"
+    "race-demo": "tsx scripts/race-demo.ts",
+    "reset-db": "tsx scripts/race-demo.ts --reset-only"
   },
   "dependencies": {
     "express": "^5.3.0",
