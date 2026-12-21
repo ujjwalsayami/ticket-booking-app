@@ -45,7 +45,8 @@ async function main() {
     process.exit(1);
   }
   console.log(`${BUYERS} buyers each want ${QTY} ${TIER} tickets at the same instant; ${available} are available.`);
-  console.log(`Best possible outcome: ${Math.floor(available / QTY)} successful orders.\n`);
+  const bestOrders = Math.floor(available / QTY);
+  console.log(`Best possible outcome: ${bestOrders} successful orders (${bestOrders} x ${QTY} = ${bestOrders * QTY} tickets sold).\n`);
 
   const run = Date.now();
   const started = performance.now();
@@ -72,7 +73,7 @@ async function main() {
     const k = `${r.status}${r.code ? ' ' + r.code : ''}`;
     histogram.set(k, (histogram.get(k) ?? 0) + 1);
   }
-  console.log('responses:');
+  console.log('responses (one per buyer; each request is one order of ' + QTY + ' ticket' + (QTY > 1 ? 's' : '') + '):');
   for (const [k, v] of [...histogram].sort()) console.log(`  ${k.padEnd(34)} ${v}`);
   const lat = results.map((r) => r.ms).sort((a, b) => a - b);
   console.log(`latency: p50 ${lat[Math.floor(lat.length * 0.5)].toFixed(0)}ms, p95 ${lat[Math.floor(lat.length * 0.95)].toFixed(0)}ms, wall ${wall.toFixed(0)}ms\n`);
@@ -91,6 +92,7 @@ async function main() {
     ['never sold more than available', sold <= available],
     ['no 5xx responses', results.every((r) => r.status < 500)],
   ];
+  console.log(`result: ${successes} orders succeeded = ${sold} tickets sold; ${available - sold} ${TIER} tickets left\n`);
   console.log('invariants:');
   for (const [name, ok] of checks) console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}`);
   await pool.end();
