@@ -167,7 +167,7 @@ Needs Postgres running (`docker compose up -d postgres`; compose also creates th
 cd backend  && npm install && npm test      # 29 integration tests against ticketing_test (never touches dev data)
 cd frontend && npm install && npm test      # 32 unit/hook tests (idempotency rule, cart logic, retries)
 cd backend && npm run race-demo -- --reset  # needs the full stack up (docker compose up -d --build); wipes dev bookings
-cd backend && npm run reset-db              # restore a full catalog, delete all dev orders, no demo (the demo sells out VIP)
+cd backend && npm run reset-db              # delete all dev orders, mark every ticket available and re-seed any deleted ones; no demo (the demo sells out VIP)
 ```
 
 The backend suite fires real concurrent HTTP requests and checks database invariants afterwards. It covers: exactly M of N buyers win the last M tickets; all-or-nothing multi-tier orders; same-key concurrent retries (one order); a same-key request during a slow payment returns `REQUEST_IN_PROGRESS`; deterministic `CONTENTION` (the test holds row locks itself) vs `INSUFFICIENT_AVAILABILITY`; payment decline and timeout leave inventory unchanged and the key retryable; per-user key scoping; key reuse with a different body; validation (422s, caps, missing headers); keyset pagination; concurrent idempotent seeding.

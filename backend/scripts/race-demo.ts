@@ -4,12 +4,16 @@
  *
  *   docker compose up -d            # backend on :4000, Postgres on :5432
  *   npm run race-demo -- --reset    # --reset restores all tickets and deletes all orders first
- *   npm run reset-db                # --reset-only: restore the catalog and exit, no demo
+ *   npm run reset-db                # --reset-only: restore the full catalog and exit, no demo
+ *
+ * "Reset" = delete all orders, mark every ticket available, AND re-run the idempotent seed so tickets
+ * that were deleted by hand (e.g. to stage a last-ticket race) come back. Tier sizes follow SEED_* env.
  *
  * Env: API_URL (default http://localhost:4000), DATABASE_URL, BUYERS (default 80), QTY (default 2).
  * The demo wipes bookings with --reset: use it on the dev database only.
  */
 import { Pool } from 'pg';
+import { seed } from '../src/db/seed';
 
 const API = process.env.API_URL ?? 'http://localhost:4000';
 const DB = process.env.DATABASE_URL ?? 'postgres://ticketing:ticketing@localhost:5432/ticketing';
@@ -25,7 +29,8 @@ async function main() {
     await pool.query(`UPDATE tickets SET status = 'available', order_id = NULL`);
     await pool.query('DELETE FROM order_items');
     await pool.query('DELETE FROM orders');
-    console.log('reset: all tickets available, no orders\n');
+    await seed(pool); // re-adds any tickets that were deleted; no-op for ones that still exist
+    console.log('reset: full catalog restored, all tickets available, no orders\n');
     if (resetOnly) {
       await pool.end();
       return;
