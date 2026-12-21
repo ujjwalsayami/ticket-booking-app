@@ -26,3 +26,25 @@ h1 { margin: 0 0 4px; } h2 { margin: 32px 0 12px; } h3 { margin: 0 0 4px; }
 button.secondary { margin-top: 12px; border: 1px solid var(--line); background: var(--card); padding: 8px 16px; border-radius: 8px; cursor: pointer; font: inherit; }
 button:focus-visible { outline: 2px solid var(--ga); outline-offset: 2px; }
 .error { color: var(--err); } .warn { color: var(--warn); }
+
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.user-switcher select { font: inherit; padding: 4px 8px; }
+.order { margin-top: 8px; }
+.steppers { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.steppers li { display: flex; justify-content: space-between; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.stepper { display: inline-flex; align-items: center; gap: 12px; }
+.stepper button { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); font-size: 1.1rem; cursor: pointer; }
+.stepper button:disabled { opacity: .4; cursor: not-allowed; }
+.stepper output { min-width: 1.5ch; text-align: center; font-weight: 600; }
+.summary { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+.summary td { padding: 6px 0; border-bottom: 1px solid var(--line); } .summary td:last-child { text-align: right; }
+.summary .total td { font-weight: 700; border-bottom: none; }
+.check { display: block; margin: 8px 0 12px; color: var(--muted); font-size: .9rem; }
+button.primary { width: 100%; padding: 12px; font: inherit; font-weight: 600; color: #fff; background: var(--fg); border: 0; border-radius: 8px; cursor: pointer; }
+button.primary:disabled { opacity: .5; cursor: not-allowed; }
+.success { background: #ecfdf3; border: 1px solid #abefc6; color: #067647; border-radius: 8px; padding: 12px; margin-top: 12px; }
+.success ul { margin: 6px 0 0; padding-left: 20px; }
+.orders { list-style: none; padding: 0; display: grid; gap: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { font-size: .8rem; border: 1px solid var(--line); border-left-width: 3px; border-radius: 4px; padding: 2px 8px; }
+.chip.tier-VIP { border-left-color: var(--vip); } .chip.tier-FRONT_ROW { border-left-color: var(--front_row); } .chip.tier-GA { border-left-color: var(--ga); }
