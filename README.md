@@ -170,6 +170,8 @@ cd backend && npm run race-demo -- --reset  # needs the full stack up (docker co
 cd backend && npm run reset-db              # delete all dev orders, mark every ticket available and re-seed any deleted ones; no demo (the demo sells out VIP)
 ```
 
+> **Run `race-demo` and `reset-db` from the `backend/` folder.** The scripts are defined in `backend/package.json`; there is no `package.json` at the repo root, so `npm run race-demo` from the root fails with "missing script". From the repo root you can use `npm --prefix backend run race-demo -- --reset` instead (environment variables like `QTY=1` still work in front of it).
+
 The backend suite fires real concurrent HTTP requests and checks database invariants afterwards. It covers: exactly M of N buyers win the last M tickets; all-or-nothing multi-tier orders; same-key concurrent retries (one order); a same-key request during a slow payment returns `REQUEST_IN_PROGRESS`; deterministic `CONTENTION` (the test holds row locks itself) vs `INSUFFICIENT_AVAILABILITY`; payment decline and timeout leave inventory unchanged and the key retryable; per-user key scoping; key reuse with a different body; validation (422s, caps, missing headers); keyset pagination; concurrent idempotent seeding.
 The frontend suite covers the key rule (table test), the real `useBooking` hook against a mocked API (write-ahead persistence, reload recovery, cart changes while unconfirmed, user switching, discard, polling, double-click), and cart logic.
 
@@ -177,9 +179,9 @@ Both suites were mutation-checked: removing `FOR UPDATE SKIP LOCKED` fails the r
 
 The race demo prints the response histogram, latency and database invariants.
 
-Settings (environment variables, run from `backend/`): `BUYERS` (default 80), `QTY` tickets per order (default 2, max 10), `TIER` (`VIP` default, `FRONT_ROW` or `GA`). Each buyer sends one booking request for `QTY` tickets, all at once. Ready-to-run scenarios (catalog sizes: VIP 50, Front Row 200, GA 750):
+Settings (environment variables placed in front of the command; **run every command below from `backend/`**, i.e. `cd backend` first): `BUYERS` (default 80), `QTY` tickets per order (default 2, max 10), `TIER` (`VIP` default, `FRONT_ROW` or `GA`). Each buyer sends one booking request for `QTY` tickets, all at once. Ready-to-run scenarios (catalog sizes: VIP 50, Front Row 200, GA 750):
 
-| Scenario | Command | Best-case result |
+| Scenario | Command (from `backend/`) | Best-case result |
 |---|---|---|
 | Default: VIP sells out | `npm run race-demo -- --reset` | 25 orders (50 tickets), 55 refused |
 | One ticket per order | `QTY=1 npm run race-demo -- --reset` | 50 orders (50 tickets), 30 refused |
