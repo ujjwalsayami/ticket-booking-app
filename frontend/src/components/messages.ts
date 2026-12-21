@@ -1,7 +1,7 @@
 import type { ApiError } from '../api/client';
 
 /** User-facing wording per failure. Tells the user what happened to their money and what to do next. */
-export function describeError(err: ApiError, retrySafe: boolean): string {
+export function describeError(err: ApiError, unconfirmed: boolean): string {
   switch (err.code) {
     case 'INSUFFICIENT_AVAILABILITY':
       return `Sorry, not enough tickets are left. ${err.message}. Your order was not placed. Adjust the quantities and try again.`;
@@ -15,7 +15,7 @@ export function describeError(err: ApiError, retrySafe: boolean): string {
     default:
       break;
   }
-  if (retrySafe) {
+  if (unconfirmed) {
     return 'We could not confirm whether your booking went through. Retrying is safe: you will not be charged twice.';
   }
   return err.message;

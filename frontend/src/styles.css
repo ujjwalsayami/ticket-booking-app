@@ -48,3 +48,12 @@ button.primary:disabled { opacity: .5; cursor: not-allowed; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { font-size: .8rem; border: 1px solid var(--line); border-left-width: 3px; border-radius: 4px; padding: 2px 8px; }
 .chip.tier-VIP { border-left-color: var(--vip); } .chip.tier-FRONT_ROW { border-left-color: var(--front_row); } .chip.tier-GA { border-left-color: var(--ga); }
+
+.unconfirmed { background: #fffaeb; border: 1px solid #fedf89; color: var(--warn); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+.unconfirmed p { margin: 6px 0 10px; }
+.unconfirmed .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.unconfirmed button.primary { width: auto; padding: 8px 16px; }
+.unconfirmed button.secondary { margin-top: 0; }
+button.link { background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font: inherit; }
+button.danger { background: var(--err); color: #fff; border: 0; padding: 8px 16px; border-radius: 8px; cursor: pointer; font: inherit; }
+.discard-confirm { margin-top: 10px; border-top: 1px solid #fedf89; padding-top: 6px; }

@@ -50,15 +50,24 @@ Open http://localhost:3000. Pick a mock user (top right; stored in `localStorage
 - **Try a payment failure:** tick "Simulate payment failure (demo)": you get a "you were not charged" message and availability is unchanged.
 - **Try a safe retry:** stop the backend (`docker compose stop backend`), press Book, then start it and press "Retry booking". The retry reuses the same `Idempotency-Key`, so you can never be charged twice.
 
-### Client idempotency-key rule (`frontend/src/idempotency.ts`, unit-tested)
+### Client idempotency-key rule (`frontend/src/idempotency.ts`, `pendingStore.ts`, `hooks/useBooking.ts`; unit-tested)
 
-| Outcome of an attempt | Next attempt uses |
+**Guarantee: a fresh Idempotency-Key is never created while an earlier attempt's outcome is unknown.**
+
+| Outcome of an attempt | What happens next |
 |---|---|
-| Network error, timeout (10s), any 5xx/proxy error, 409 `REQUEST_IN_PROGRESS` (outcome unknown or in flight) | **the same key** (the server returns the original order if it did commit) |
-| 201/200 success, 402, 409 `CONTENTION`, 409 `INSUFFICIENT_AVAILABILITY`, 422 | **a new key** |
-| Cart or user changed since the unknown outcome | **a new key** (a different purchase) |
+| Network error, timeout (10s), any 5xx/proxy error, 409 `REQUEST_IN_PROGRESS`, tab closed/reloaded mid-request (**outcome unknown or in flight**) | The attempt stays **unconfirmed**. The only way forward is *Retry booking*, which re-sends the **same key and the same items** (the server returns the original order if it committed). |
+| 201/200 success | Cleared. The next booking is a new purchase with a new key. |
+| 402, 409 `CONTENTION`, 409 `INSUFFICIENT_AVAILABILITY`, 422 (**definitive: nothing was booked**) | Cleared. The next attempt uses a new key. |
 
-`REQUEST_IN_PROGRESS` is polled automatically with the same key (up to 5 times) before the user is offered a manual "Retry booking". The Book button is disabled while a request is in flight, and a synchronous guard also stops a double-click from starting two attempts.
+How the guarantee is enforced:
+- The attempt (key + exact items) is written to `localStorage` **before** the request is sent, so a reload or crash cannot lose the key of a request that may have committed.
+- While an attempt is unconfirmed, the cart is replaced by an "Unconfirmed booking" panel: editing quantities is not possible, and even if code passes different items to `submit()`, the original key and items are re-sent.
+- The only exit without a server answer is an explicit **Discard**, which warns that the booking may already have completed and points to "My bookings".
+- The pending attempt is stored per user, so it is never applied to another mock user and is restored when switching back.
+
+`REQUEST_IN_PROGRESS` is polled automatically with the same key (up to 5 times) before the user sees the unconfirmed panel. The Book button is disabled while a request is in flight, and a synchronous guard also stops a double-click from starting two attempts.
+Limitation: `localStorage` is per browser profile, so a user who retries from a different device has no stored key; a production system would also let users review recent orders (the "Check my bookings" action) before re-buying.
 
 ## API (so far)
 
@@ -131,4 +140,5 @@ Every decision, with the stage it was made in. Entries are never deleted; a chan
 | D21 | Stage 3 | Contention is retried server-side up to 3 whole-booking attempts with jitter; `REQUEST_IN_PROGRESS` is never retried server-side; payment timeout/delay/outcome controllable by dev-only headers; 402 marked `retryable: true` (user may try again with a new key); timeouts configurable by env (lock 2s, statement 5s, payment 3s) | Fail fast on first contention; retry in-transaction | Most contention clears within milliseconds, so a short bounded retry hides it from users without holding locks across attempts. In-progress requests must be answered by the client reusing its key. |
 | D22 | Stage 4 | Integration tests run real concurrent requests against a real Postgres test database (truncate + small reseed per test); deterministic hooks (header-injected payment outcome/delay, test-held row locks) instead of sleeps/randomness; short `LOCK_TIMEOUT_MS`/`PAYMENT_TIMEOUT_MS` via test env; standalone race-demo script | Mocked DB; random failure injection | Mocks cannot prove locking behavior. Determinism keeps the suite non-flaky (3 consecutive clean runs). Demo gives reviewers a one-command proof. |
 | D23 | Stage 5 | Frontend is a separate Vite + React + TS app; same-origin `/api` (Vite proxy in dev, nginx in Docker); availability by 5s polling that pauses when the tab is hidden; ticket list restarts from page 1 when counts change; one `ApiError` shape (status 0 = network/outcome unknown); no UI or state libraries | CORS + absolute API URL; WebSockets/SSE; component library, React Query | No CORS surface to misconfigure; polling is enough for a display-only number and trivially cacheable; the `status 0` distinction is what the booking flow's idempotency-key rule needs; minimal dependencies keep the code easy to review. |
-| D24 | Stage 6 | One pure, table-tested rule decides key reuse (reuse when the outcome is unknown or in flight, including **any 5xx/proxy error**; new key after definitive results or when the cart/user changed); 10s client timeout makes a hung request an *unknown* outcome; `REQUEST_IN_PROGRESS` auto-polled with the same key; Book disabled while in flight plus a synchronous in-flight guard; cart clamped when availability drops; client cap (10) mirrors the server's, which stays the authority | Always new key; treat 5xx as failure; rely on `disabled` alone for double-clicks | A 502/504 from a proxy can hide a committed booking, so a new key there could double-purchase. A disabled button is applied after React re-renders, so a fast double-click could still fire twice. |
+| D24 | Stage 6 | One pure, table-tested rule decides key reuse (reuse when the outcome is unknown or in flight, including **any 5xx/proxy error**; new key after definitive results). *Superseded in part by D25: the "new key when the cart/user changed" clause was unsafe.*; 10s client timeout makes a hung request an *unknown* outcome; `REQUEST_IN_PROGRESS` auto-polled with the same key; Book disabled while in flight plus a synchronous in-flight guard; cart clamped when availability drops; client cap (10) mirrors the server's, which stays the authority | Always new key; treat 5xx as failure; rely on `disabled` alone for double-clicks | A 502/504 from a proxy can hide a committed booking, so a new key there could double-purchase. A disabled button is applied after React re-renders, so a fast double-click could still fire twice. |
+| D25 | Stage 6 (fix) | An unresolved booking attempt is persisted write-ahead (`localStorage`, per user) and **locks the UI to retrying exactly that attempt** (same key, same items) until a definitive answer arrives; the only other exit is an explicit, warned **Discard**. Replaces D24's "new key if the cart/user changed". | Mint a new key when the cart changed or after reload; keep the key in memory only | Review found two paths where a fresh key could buy tickets twice: editing the cart after an unknown outcome, and reloading the page (in-memory key lost). Both are unacceptable for a payment flow, so the client can no longer reach a state where a new key is possible while an old attempt may have committed. Cost: a user with an unconfirmed booking must resolve it first. |

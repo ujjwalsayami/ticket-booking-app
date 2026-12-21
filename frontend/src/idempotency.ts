@@ -17,6 +17,10 @@ import { ApiError } from './api/client';
  *      402 PAYMENT_FAILED, 409 CONTENTION, 409 INSUFFICIENT_AVAILABILITY, 422 (validation, key reuse).
  *
  * Success (201, or 200 replay) is handled by the caller: it always starts a fresh key next time.
+ *
+ * "New key after definitive failure" is only half of the guarantee. The other half lives in
+ * useBooking/pendingStore: while an attempt is unresolved it is persisted (surviving reloads) and
+ * NOTHING can mint a fresh key, not editing the cart, not reloading the page.
  */
 export function shouldReuseKey(error: ApiError): boolean {
   if (error.status === 0) return true; // network error or timeout

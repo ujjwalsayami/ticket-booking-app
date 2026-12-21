@@ -1,7 +1,8 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api/client';
 import type { BookingItem, Order } from '../api/types';
 import { newIdempotencyKey, shouldReuseKey } from '../idempotency';
+import { clearPending, loadPending, savePending, type PendingAttempt } from '../pendingStore';
 
 export type BookingStatus = 'idle' | 'submitting' | 'waiting' | 'success' | 'error';
 
@@ -16,28 +17,49 @@ interface Options {
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/**
+ * Booking with a hard guarantee: a fresh Idempotency-Key is NEVER minted while an earlier attempt's
+ * outcome is unknown.
+ *
+ * The attempt (key + exact items) is stored in `pending` before the request is sent and is cleared
+ * only by a definitive answer (success, or a failure that proves nothing was booked). While it is
+ * pending, `submit()` can only re-send THAT attempt (same key, same items), whatever the caller
+ * passes, and the UI offers nothing else except an explicit, informed "discard". It survives reloads.
+ */
 export function useBooking({ userId, onSuccess, maxInProgressPolls = 5, sleep = realSleep }: Options) {
   const [status, setStatus] = useState<BookingStatus>('idle');
   const [error, setError] = useState<ApiError | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
+  const [pending, setPendingState] = useState<PendingAttempt | null>(() => loadPending(userId));
 
-  // The key of an attempt whose outcome we do not know yet. null => next attempt gets a fresh key.
-  const pendingKey = useRef<string | null>(null);
-  const pendingSignature = useRef<string>('');
+  // Ref mirrors state so the guard and key logic read the latest value synchronously.
+  const pendingRef = useRef<PendingAttempt | null>(pending);
   const inFlight = useRef(false); // synchronous guard: a double-click must not start two attempts
+
+  const setPending = useCallback((p: PendingAttempt | null, forUser: string) => {
+    pendingRef.current = p;
+    setPendingState(p);
+    if (p) savePending(forUser, p); else clearPending(forUser);
+  }, []);
+
+  // Switching user: show THAT user's unresolved attempt (if any); never apply one user's key to another.
+  useEffect(() => {
+    const p = loadPending(userId);
+    pendingRef.current = p;
+    setPendingState(p);
+    setStatus('idle'); setError(null); setOrder(null);
+  }, [userId]);
 
   const submit = useCallback(
     async (items: BookingItem[], simulateFailure = false) => {
-      if (inFlight.current || items.length === 0) return;
+      if (inFlight.current) return;
+      // Unresolved attempt => re-send exactly it. The caller's `items` are ignored on purpose.
+      const attempt: PendingAttempt | null =
+        pendingRef.current ?? (items.length > 0 ? { key: newIdempotencyKey(), items } : null);
+      if (!attempt) return;
       inFlight.current = true;
-
-      // A retry may only reuse the key if it is the SAME request (same user + same cart). The server
-      // would reject a changed body with IDEMPOTENCY_KEY_REUSED, and it would be a different purchase.
-      const signature = JSON.stringify({ userId, items });
-      if (signature !== pendingSignature.current) pendingKey.current = null;
-      const key = pendingKey.current ?? newIdempotencyKey();
-      pendingKey.current = key;
-      pendingSignature.current = signature;
+      const user = userId;
+      setPending(attempt, user); // WRITE-AHEAD: persisted before the request can possibly commit
 
       setStatus('submitting');
       setError(null);
@@ -46,9 +68,9 @@ export function useBooking({ userId, onSuccess, maxInProgressPolls = 5, sleep = 
       try {
         for (let poll = 0; ; poll++) {
           try {
-            const res = await api.book({ userId, key, items, simulateFailure });
+            const res = await api.book({ userId: user, key: attempt.key, items: attempt.items, simulateFailure });
             // 201 (created) and 200 (idempotent replay) are both plain success.
-            pendingKey.current = null;
+            setPending(null, user);
             setOrder(res.order);
             setStatus('success');
             onSuccess?.(res.order);
@@ -60,7 +82,9 @@ export function useBooking({ userId, onSuccess, maxInProgressPolls = 5, sleep = 
               await sleep((err.retryAfterSeconds ?? 1) * 1000);
               continue;
             }
-            if (!shouldReuseKey(err)) pendingKey.current = null; // definitive failure: next attempt is new
+            // Definitive failure proves nothing was booked under this key: safe to forget the attempt.
+            // Unknown outcome: keep it (already persisted) so the only way forward is a same-key retry.
+            if (!shouldReuseKey(err)) setPending(null, user);
             setError(err);
             setStatus('error');
             return;
@@ -70,13 +94,27 @@ export function useBooking({ userId, onSuccess, maxInProgressPolls = 5, sleep = 
         inFlight.current = false;
       }
     },
-    [userId, onSuccess, maxInProgressPolls, sleep],
+    [userId, onSuccess, maxInProgressPolls, sleep, setPending],
   );
+
+  /**
+   * The user explicitly gives up on an unconfirmed attempt (after checking "My bookings").
+   * This is the ONLY way to leave the pending state without a server answer, and it is a deliberate,
+   * informed choice: the UI must tell the user the booking may still have gone through.
+   */
+  const discardPending = useCallback(() => {
+    if (inFlight.current) return;
+    setPending(null, userId);
+    setStatus('idle'); setError(null);
+  }, [userId, setPending]);
 
   const reset = useCallback(() => { setStatus('idle'); setError(null); setOrder(null); }, []);
 
-  /** True when the last failure left the outcome unknown, so a retry is safe and will not double-charge. */
-  const retrySafe = status === 'error' && pendingKey.current !== null;
-
-  return { status, error, order, submit, reset, busy: status === 'submitting' || status === 'waiting', retrySafe };
+  const busy = status === 'submitting' || status === 'waiting';
+  return {
+    status, error, order, submit, reset, busy,
+    /** The unresolved attempt the user must retry or explicitly discard (null while a request is in flight). */
+    unconfirmed: busy ? null : pending,
+    discardPending,
+  };
 }

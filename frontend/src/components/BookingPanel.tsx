@@ -4,6 +4,7 @@ import { canIncrement, clampToAvailability, summarize, toItems, type Quantities 
 import { useBooking } from '../hooks/useBooking';
 import { formatUsd } from '../format';
 import { describeError } from './messages';
+import { UnconfirmedBooking } from './UnconfirmedBooking';
 
 interface Props {
   tiers: TierInfo[];
@@ -39,7 +40,6 @@ export function BookingPanel({ tiers, userId, refreshTiers, onBooked }: Props) {
   const label =
     booking.status === 'submitting' ? 'Booking…'
     : booking.status === 'waiting' ? 'Still processing…'
-    : booking.retrySafe ? 'Retry booking'
     : summary.totalTickets === 0 ? 'Select tickets'
     : `Book ${summary.totalTickets} ticket${summary.totalTickets > 1 ? 's' : ''} · ${formatUsd(summary.totalCents)}`;
 
@@ -47,6 +47,20 @@ export function BookingPanel({ tiers, userId, refreshTiers, onBooked }: Props) {
     <section aria-labelledby="order-heading" className="order">
       <h2 id="order-heading">Your order</h2>
 
+      {/* An earlier attempt whose outcome we never saw: nothing else can be booked until it is resolved. */}
+      {booking.unconfirmed && (
+        <UnconfirmedBooking
+          attempt={booking.unconfirmed}
+          tiers={tiers}
+          error={booking.error}
+          simulateFailure={simulateFailure}
+          onRetry={() => booking.submit([], simulateFailure)}
+          onCheckBookings={onBooked}
+          onDiscard={booking.discardPending}
+        />
+      )}
+
+      {!booking.unconfirmed && (<>
       <ul className="steppers">
         {tiers.map((t) => {
           const q = quantities[t.tier] ?? 0;
@@ -82,16 +96,17 @@ export function BookingPanel({ tiers, userId, refreshTiers, onBooked }: Props) {
       <button
         className="primary"
         // Disabled while a request is in flight: a double-click cannot create two attempts.
-        disabled={booking.busy || (summary.totalTickets === 0 && !booking.retrySafe)}
+        disabled={booking.busy || summary.totalTickets === 0}
         onClick={() => booking.submit(toItems(quantities), simulateFailure)}
       >
         {label}
       </button>
+      </>)}
 
       <div aria-live="polite">
         {booking.status === 'waiting' && <p className="muted">Your booking is still being processed. Checking again…</p>}
-        {booking.status === 'error' && booking.error && (
-          <p className="error" role="alert">{describeError(booking.error, booking.retrySafe)}</p>
+        {booking.status === 'error' && booking.error && !booking.unconfirmed && (
+          <p className="error" role="alert">{describeError(booking.error, false)}</p>
         )}
         {booking.status === 'success' && booking.order && (
           <div className="success" role="status">
