@@ -26,7 +26,7 @@ export function BookingPanel({ tiers, userId, refreshTiers, onBooked }: Props) {
   // Someone else may have bought tickets while we were choosing: never ask for more than exist.
   useEffect(() => { setQuantities((q) => clampToAvailability(tiers, q)); }, [tiers]);
   // Refresh counts after any failure so the user sees why (e.g. sold out).
-  useEffect(() => { if (booking.status === 'error') refreshTiers(); }, [booking.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (booking.status === 'error') refreshTiers(); }, [booking.status]);
 
   const summary = summarize(tiers, quantities);
   const change = (tier: TierInfo['tier'], delta: number) => {
